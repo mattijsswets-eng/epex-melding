@@ -201,7 +201,10 @@ def main():
         d = max(range(len(ct) - 2), key=lambda k: sum(ct[k:k + 3]))
         lines.append(f"Duurste uren: {fmt(ts[d])}-{fmt(ts[d + 2] + 3600)}, airco dan lager")
         w = min(range(len(ct) - 2), key=lambda k: sum(ct[k:k + 3]))
-        lines.append(f"Wasmachine/vaatwasser: {fmt(ts[w])}-{fmt(ts[w + 2] + 3600)}, gem {sum(ct[w:w + 3]) / 3:.1f} ct")
+        lines.append(f"Vaatwasser (3 u, hele dag): {fmt(ts[w])}-{fmt(ts[w + 2] + 3600)}, gem {sum(ct[w:w + 3]) / 3:.1f} ct")
+        dagstart = [k for k in range(len(ct) - 1) if 8 <= datetime.fromtimestamp(ts[k], TZ).hour <= 18]
+        w2 = min(dagstart, key=lambda k: ct[k] + ct[k + 1])
+        lines.append(f"Wasmachine overdag (8-20 u): {fmt(ts[w2])}-{fmt(ts[w2 + 1] + 3600)}, gem {(ct[w2] + ct[w2 + 1]) / 2:.1f} ct")
         body = "\n".join(lines)
         title = f"Boiler {DAGEN[day.weekday()]} {day.day}-{day.month}"
 
