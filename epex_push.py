@@ -91,31 +91,4 @@ def fetch_energycharts(start, end):
 
 def fetch_hourly(day, stil=False):
     start = datetime(day.year, day.month, day.day, tzinfo=TZ)
-    end = start + timedelta(days=1)
-    s0, s1 = int(start.timestamp()), int(end.timestamp())
-    for name, fn in (("Frank", fetch_frank), ("Energy-Charts", fetch_energycharts)):
-        try:
-            hourly = _to_hourly(fn(start, end), s0, s1)
-            if hourly:
-                if not stil:
-                    print("Prijzen via", name)
-                return hourly
-        except Exception as e:
-            if not stil:
-                print(f"{name} mislukt:", e)
-    return None
-
-
-def fetch_temps(day, hours_ts):
-    """Verwachte buitentemperatuur per uur; None als het ophalen mislukt."""
-    q = urllib.parse.urlencode({"latitude": LAT, "longitude": LON, "hourly": "temperature_2m",
-                                "timeformat": "unixtime", "timezone": "Europe/Amsterdam",
-                                "start_date": day.isoformat(), "end_date": day.isoformat()})
-    try:
-        with urllib.request.urlopen(f"https://api.open-meteo.com/v1/forecast?{q}", timeout=30) as r:
-            h = json.load(r)["hourly"]
-        t = dict(zip(h["time"], h["temperature_2m"]))
-        temps = [t.get(ts) for ts in hours_ts]
-        return None if None in temps else temps
-    except Exception as e:
-        print("Temperatuur ophalen
+    end = start +
