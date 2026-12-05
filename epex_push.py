@@ -31,6 +31,11 @@ OPSLAG = float(os.environ.get("OPSLAG_CT", "13"))
 # Verwarmingsadvies: morgen vergeleken met het gemiddelde van de afgelopen HISTORIE dagen.
 HISTORIE = int(os.environ.get("HISTORIE_DAGEN", "14"))
 MARGE = float(os.environ.get("MARGE_PROCENT", "15")) / 100  # zoveel % boven/onder = duur/goedkoop
+# Seizoen: onder VERWARM_GRENS verwarmingsadvies, boven KOEL_GRENS koeladvies (daggemiddelde buitentemp)
+VERWARM_GRENS = float(os.environ.get("VERWARM_GRENS", "15"))
+KOEL_GRENS = float(os.environ.get("KOEL_GRENS", "22"))
+# Weekvooruitblik (zondag): punten voor wind (NL-kust, Noord- en Midden-Duitsland) en zon/temperatuur
+WIND_PUNTEN = [(53.2, 5.5), (54.0, 9.0), (51.5, 10.0)]
 DAGEN = ["ma", "di", "wo", "do", "vr", "za", "zo"]
 
 
@@ -113,106 +118,4 @@ def fetch_temps(day, hours_ts):
         temps = [t.get(ts) for ts in hours_ts]
         return None if None in temps else temps
     except Exception as e:
-        print("Temperatuur ophalen mislukt:", e)
-        return None
-
-
-def cop_factor(temp):
-    """Relatieve COP t.o.v. 7 graden. Alleen de verhouding telt voor de keuze."""
-    return max(0.5, 1 + COP_PER_GRAAD * (temp - 7))
-
-
-def best_start(prices):
-    """Startuur waarbij de eerste RUN uren het goedkoopst zijn en het blok van 8 nog in de dag past."""
-    n = len(prices)
-    return min(range(n - HOURS + 1), key=lambda i: sum(prices[i:i + RUN]))
-
-
-def referentie(day):
-    """Gemiddelde all-in prijs (ct/kWh) over de afgelopen HISTORIE dagen; None als dat niet lukt."""
-    gemiddelden = []
-    for k in range(1, HISTORIE + 1):
-        h = fetch_hourly(day - timedelta(days=k), stil=True)
-        if h:
-            gemiddelden.append(sum(p / 10 * 1.21 + OPSLAG for _, p in h) / len(h))
-    if len(gemiddelden) < HISTORIE // 2:
-        print(f"Te weinig historie: {len(gemiddelden)} dagen")
-        return None
-    return sum(gemiddelden) / len(gemiddelden)
-
-
-def fmt(ts):
-    return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
-
-
-def main():
-    day = datetime.now(TZ).date() + timedelta(days=DAY_OFFSET)
-    hourly = None
-    for attempt in range(13):  # max ~1 uur wachten op publicatie
-        try:
-            hourly = fetch_hourly(day)
-        except Exception as e:
-            print("Ophalen mislukt:", e)
-        if hourly:
-            break
-        time.sleep(300)
-
-    if not hourly:
-        body, title = "Prijzen voor morgen nog niet beschikbaar. Check later zelf.", "EPEX: geen data"
-    else:
-        ts = [h for h, _ in hourly]
-        ct = [p / 10 for _, p in hourly]  # EUR/MWh -> ct/kWh
-        temps = fetch_temps(day, ts)
-        if temps:
-            eff = [(p * 1.21 + OPSLAG) / cop_factor(t) for p, t in zip(ct, temps)]  # all-in per eenheid warmte
-        else:
-            eff = ct
-        i = best_start(eff)
-        j = best_start(ct)  # keuze zonder COP-correctie, ter vergelijking
-        run_avg = sum(ct[i:i + RUN]) / RUN
-        lines = [
-            f"Programmeer: {fmt(ts[i])}-{fmt(ts[i + HOURS - 1] + 3600)}",
-            f"Boiler stookt ca. {fmt(ts[i])}-{fmt(ts[i + RUN - 1] + 3600)}, gem {run_avg:.1f} ct",
-        ]
-        if temps:
-            lines.append(f"Buitentemp tijdens stoken: gem {sum(temps[i:i + RUN]) / RUN:.0f} °C")
-            lines.append(f"Buitentemp etmaal: gem {sum(temps) / len(temps):.0f} °C")
-            if j != i:
-                lines.append(f"(Alleen op prijs was {fmt(ts[j])} gekozen; door COP nu {fmt(ts[i])})")
-        else:
-            lines.append("Geen temperatuurdata, gekozen op prijs alleen")
-        lines.append(f"Daggemiddelde: {sum(ct) / len(ct):.1f} ct")
-        lines.append("(kale EPEX-prijs, excl. belasting)")
-        # Verwarmingsadvies: all-in daggemiddelde t.o.v. de afgelopen weken
-        dag = sum(p * 1.21 + OPSLAG for p in ct) / len(ct)
-        ref = referentie(day)
-        if ref:
-            afw = dag / ref - 1
-            if afw > MARGE:
-                advies = "dure dag, thermostaat 1 graad lager"
-            elif afw < -MARGE:
-                advies = "goedkope dag, ruim stoken mag"
-            else:
-                advies = "normale dag"
-            lines.append(f"Verwarming: {advies}")
-            lines.append(f"(all-in gem {dag:.0f} ct, {afw:+.0%} t.o.v. {ref:.0f} ct afgelopen {HISTORIE} dagen)")
-        else:
-            lines.append(f"Verwarming: all-in gem {dag:.0f} ct (geen vergelijking beschikbaar)")
-        d = max(range(len(ct) - 2), key=lambda k: sum(ct[k:k + 3]))
-        lines.append(f"Duurste uren: {fmt(ts[d])}-{fmt(ts[d + 2] + 3600)}, airco dan lager")
-        w = min(range(len(ct) - 2), key=lambda k: sum(ct[k:k + 3]))
-        lines.append(f"Vaatwasser (3 u, hele dag): {fmt(ts[w])}-{fmt(ts[w + 2] + 3600)}, gem {sum(ct[w:w + 3]) / 3:.1f} ct")
-        dagstart = [k for k in range(len(ct) - 1) if 8 <= datetime.fromtimestamp(ts[k], TZ).hour <= 18]
-        w2 = min(dagstart, key=lambda k: ct[k] + ct[k + 1])
-        lines.append(f"Wasmachine overdag (8-20 u): {fmt(ts[w2])}-{fmt(ts[w2 + 1] + 3600)}, gem {(ct[w2] + ct[w2 + 1]) / 2:.1f} ct")
-        body = "\n".join(lines)
-        title = f"Boiler {DAGEN[day.weekday()]} {day.day}-{day.month}"
-
-    req = urllib.request.Request(f"https://ntfy.sh/{TOPIC}", data=body.encode(),
-                                 headers={"Title": title, "Tags": "zap"})
-    urllib.request.urlopen(req, timeout=30)
-    print(title, "\n", body)
-
-
-if __name__ == "__main__":
-    main()
+        print("Temperatuur ophalen
